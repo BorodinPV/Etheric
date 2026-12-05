@@ -29,7 +29,7 @@ public class UserClientMembership implements Serializable {
     public UUID userId;
 
     @Id
-    @Column(name = "client_id", nullable = false)
+    @Column(name = "client_id", nullable = false, columnDefinition = "text")
     @EqualsAndHashCode.Include
     public String clientId;
 

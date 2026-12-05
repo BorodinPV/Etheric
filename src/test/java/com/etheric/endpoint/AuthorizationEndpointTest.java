@@ -1,16 +1,27 @@
 package com.etheric.endpoint;
 
+import com.etheric.model.AuthorizationRequestState;
+import com.etheric.service.CacheService;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.UUID;
+
+import static com.etheric.testsupport.TestSupport.await;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 @QuarkusTest
 class AuthorizationEndpointTest {
 
     private static final String CLIENT_ID = "test-client";
     private static final String REDIRECT_URI = "http://localhost:8080/callback";
+
+    @Inject
+    CacheService cacheService;
 
     @Test
     void authorize_missingResponseType_returnsInvalidRequest() {
@@ -30,20 +41,20 @@ class AuthorizationEndpointTest {
     }
 
     @Test
-    void authorize_missingClientId_returnsInvalidRequest() {
+    void authorize_missingClientId_returnsInvalidRequestWithoutRedirect() {
+        // RFC 6749 §4.1.2.1: without a client identifier the redirection URI cannot be validated,
+        // so the user-agent must not be redirected to it.
         given()
             .queryParam("response_type", "code")
-            .queryParam("redirect_uri", REDIRECT_URI)
+            .queryParam("redirect_uri", "http://evil.com/callback")
             .queryParam("state", "abc")
             .redirects().follow(false)
         .when()
             .get("/authorize")
         .then()
-            .statusCode(302)
-            .header("Location", allOf(
-                containsString("error=invalid_request"),
-                containsString("state=abc")
-            ));
+            .statusCode(400)
+            .header("Location", nullValue())
+            .body("error", equalTo("invalid_request"));
     }
 
     @Test
@@ -92,25 +103,23 @@ class AuthorizationEndpointTest {
     }
 
     @Test
-    void authorize_invalidClientId_redirectsWithError() {
+    void authorize_unknownClient_showsErrorPageWithoutRedirect() {
         given()
             .queryParam("response_type", "code")
             .queryParam("client_id", "nonexistent-client")
-            .queryParam("redirect_uri", REDIRECT_URI)
+            .queryParam("redirect_uri", "http://evil.com/callback")
             .queryParam("state", "abc")
             .redirects().follow(false)
         .when()
             .get("/authorize")
         .then()
-            .statusCode(302)
-            .header("Location", allOf(
-                containsString("error=unauthorized_client"),
-                containsString("state=abc")
-            ));
+            .statusCode(400)
+            .header("Location", nullValue())
+            .body(containsString("unauthorized_client"));
     }
 
     @Test
-    void authorize_invalidRedirectUri_redirectsWithError() {
+    void authorize_unregisteredRedirectUri_showsErrorPageWithoutRedirect() {
         given()
             .queryParam("response_type", "code")
             .queryParam("client_id", CLIENT_ID)
@@ -120,11 +129,24 @@ class AuthorizationEndpointTest {
         .when()
             .get("/authorize")
         .then()
-            .statusCode(302)
-            .header("Location", allOf(
-                containsString("error=invalid_request"),
-                containsString("state=abc")
-            ));
+            .statusCode(400)
+            .header("Location", nullValue())
+            .body(containsString("invalid_request"));
+    }
+
+    @Test
+    void authorize_unregisteredRedirectUri_cannotRedirectOnOtherErrors() {
+        // response_type is missing: still no redirect, because redirect_uri is not registered.
+        given()
+            .queryParam("client_id", CLIENT_ID)
+            .queryParam("redirect_uri", "http://evil.com/callback")
+            .queryParam("state", "abc")
+            .redirects().follow(false)
+        .when()
+            .get("/authorize")
+        .then()
+            .statusCode(400)
+            .header("Location", nullValue());
     }
 
     @Test
@@ -195,5 +217,67 @@ class AuthorizationEndpointTest {
         .then()
             .statusCode(303)
             .header("Location", containsString("/login?state=scopetest"));
+    }
+
+    @Test
+    void authorize_spaceDelimitedScope_isAccepted() {
+        String state = "space-scope-" + UUID.randomUUID();
+
+        given()
+            .queryParam("response_type", "code")
+            .queryParam("client_id", CLIENT_ID)
+            .queryParam("redirect_uri", REDIRECT_URI)
+            .queryParam("state", state)
+            // RFC 6749 §3.3: scope is a space-delimited list in a single parameter.
+            .queryParam("scope", "openid profile")
+            .redirects().follow(false)
+        .when()
+            .get("/authorize")
+        .then()
+            .statusCode(303)
+            .header("Location", containsString("/login?state=" + state));
+
+        AuthorizationRequestState saved = await(() -> cacheService.getAuthorizationRequestState(state));
+        assertEquals(List.of("openid", "profile"), saved.getScope());
+    }
+
+    @Test
+    void authorize_repeatedScopeParams_areAccepted() {
+        String state = "repeated-scope-" + UUID.randomUUID();
+
+        given()
+            .queryParam("response_type", "code")
+            .queryParam("client_id", CLIENT_ID)
+            .queryParam("redirect_uri", REDIRECT_URI)
+            .queryParam("state", state)
+            .queryParam("scope", "openid", "profile")
+            .redirects().follow(false)
+        .when()
+            .get("/authorize")
+        .then()
+            .statusCode(303)
+            .header("Location", containsString("/login?state=" + state));
+
+        AuthorizationRequestState saved = await(() -> cacheService.getAuthorizationRequestState(state));
+        assertEquals(List.of("openid", "profile"), saved.getScope());
+    }
+
+    @Test
+    void authorize_spaceDelimitedScopeWithUnknownPart_redirectsWithInvalidScope() {
+        given()
+            .queryParam("response_type", "code")
+            .queryParam("client_id", CLIENT_ID)
+            .queryParam("redirect_uri", REDIRECT_URI)
+            .queryParam("state", "badscope")
+            .queryParam("scope", "openid bogus")
+            .redirects().follow(false)
+        .when()
+            .get("/authorize")
+        .then()
+            .statusCode(302)
+            .header("Location", allOf(
+                containsString("error=invalid_scope"),
+                containsString("state=badscope")
+            ));
     }
 }

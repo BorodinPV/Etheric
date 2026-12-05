@@ -26,13 +26,14 @@ public class User extends PanacheEntityBase {
     @Column(name = "id")
     public UUID id;
 
-    @Column(name = "username", nullable = false, unique = true)
+    // String columns are TEXT in the Flyway schema (see AuthorizationCodeEntity).
+    @Column(name = "username", nullable = false, unique = true, columnDefinition = "text")
     public String username;
 
-    @Column(name = "password_hash", nullable = false)
+    @Column(name = "password_hash", nullable = false, columnDefinition = "text")
     public String passwordHash;
 
-    @Column(name = "email")
+    @Column(name = "email", columnDefinition = "text")
     public String email;
 
     @Convert(converter = StringListJsonConverter.class)

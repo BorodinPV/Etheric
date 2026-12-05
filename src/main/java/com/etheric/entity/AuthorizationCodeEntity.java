@@ -17,17 +17,19 @@ import java.util.List;
 @RegisterForReflection
 public class AuthorizationCodeEntity extends PanacheEntityBase {
 
+    // The Flyway schema uses TEXT for every string column; the mappings say so explicitly, otherwise
+    // the startup schema validation reports varchar(255) against text as a mismatch.
     @Id
-    @Column(name = "code")
+    @Column(name = "code", columnDefinition = "text")
     public String code;
 
-    @Column(name = "client_id", nullable = false)
+    @Column(name = "client_id", nullable = false, columnDefinition = "text")
     public String clientId;
 
-    @Column(name = "user_id", nullable = false)
+    @Column(name = "user_id", nullable = false, columnDefinition = "text")
     public String userId;
 
-    @Column(name = "redirect_uri", nullable = false)
+    @Column(name = "redirect_uri", nullable = false, columnDefinition = "text")
     public String redirectUri;
 
     @Convert(converter = StringListJsonConverter.class)

@@ -10,6 +10,28 @@ public final class ScopeUtil {
     }
 
     /**
+     * Normalizes a raw {@code scope} request parameter (RFC 6749 §3.3): values are
+     * space-delimited and the parameter may be repeated. Deduplicates, keeps order.
+     */
+    public static List<String> parseScope(List<String> rawValues) {
+        LinkedHashSet<String> scopes = new LinkedHashSet<>();
+        if (rawValues == null) {
+            return List.of();
+        }
+        for (String value : rawValues) {
+            if (value == null) {
+                continue;
+            }
+            for (String token : value.trim().split("\\s+")) {
+                if (!token.isEmpty()) {
+                    scopes.add(token);
+                }
+            }
+        }
+        return List.copyOf(scopes);
+    }
+
+    /**
      * Resolves granted scopes: uses requested subset when provided, otherwise falls back to stored scopes.
      *
      * @throws com.etheric.exception.OAuthException with invalid_scope when requested is not a subset

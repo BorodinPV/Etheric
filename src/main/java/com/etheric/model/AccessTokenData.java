@@ -24,4 +24,12 @@ public class AccessTokenData {
 
     @JsonProperty("expires_at")
     private long expiresAt;
+
+    /** Issue time in epoch milliseconds; compared against per-user token revocation. */
+    @JsonProperty("issued_at")
+    private long issuedAt;
+
+    public AccessTokenData(String userId, String clientId, List<String> scopes, long expiresAt) {
+        this(userId, clientId, scopes, expiresAt, System.currentTimeMillis());
+    }
 }

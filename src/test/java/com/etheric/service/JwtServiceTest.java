@@ -116,7 +116,8 @@ class JwtServiceTest {
         assertEquals("alice", jwt.getClaim("preferred_username"));
         assertEquals("alice", jwt.getClaim("name"));
         assertEquals("user@example.com", jwt.getClaim("email"));
-        assertEquals(Boolean.TRUE, jwt.getClaim("email_verified"));
+        // Etheric does not verify e-mail addresses, so the claim must say so.
+        assertEquals(Boolean.FALSE, jwt.getClaim("email_verified"));
     }
 
     @Test

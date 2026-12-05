@@ -29,6 +29,10 @@ import java.util.Map;
 
 /**
  * OAuth 2.0 Authorization Endpoint ({@code GET /authorize}).
+ * <p>
+ * The client and {@code redirect_uri} are validated before anything is redirected to
+ * (RFC 6749 §4.1.2.1): an unknown or disabled client, or a redirection URI that is not
+ * registered for it, gets the local error page instead of a redirect.
  */
 @Path("/authorize")
 public class AuthorizationEndpoint {
@@ -44,8 +48,9 @@ public class AuthorizationEndpoint {
     private final ConsentService consentService;
     private final UserClientMembershipService membershipService;
     private final SecurityAuditLogger securityAuditLogger;
+    private final OAuthErrorPage errorPage;
 
-    public AuthorizationEndpoint(OAuthFlowSupport flow, EthericTtlConfig ttlConfig) {
+    public AuthorizationEndpoint(OAuthFlowSupport flow, EthericTtlConfig ttlConfig, OAuthErrorPage errorPage) {
         this.clientRepository = flow.clients();
         this.cacheService = flow.cache();
         this.authorizationCodeService = flow.codes();
@@ -55,6 +60,7 @@ public class AuthorizationEndpoint {
         this.consentService = flow.consent();
         this.membershipService = flow.membership();
         this.securityAuditLogger = flow.audit();
+        this.errorPage = errorPage;
     }
 
     @GET
@@ -71,7 +77,31 @@ public class AuthorizationEndpoint {
 
         LOG.debugf("Authorization request: responseType=%s, clientId=%s, state=%s", responseType, clientId, state);
 
-        if (responseType == null || clientId == null || redirectUri == null || state == null) {
+        if (isBlank(clientId) || isBlank(redirectUri)) {
+            // Without a client and a redirection URI there is no trusted place to redirect to.
+            throw new OAuthException(OAuthError.INVALID_REQUEST, 400);
+        }
+
+        List<String> requestedScopes = ScopeUtil.parseScope(scope);
+        return clientRepository.findByClientId(clientId).flatMap(clientOpt -> {
+            if (clientOpt.isEmpty() || !clientOpt.get().enabled) {
+                return errorPage.render(OAuthError.UNAUTHORIZED_CLIENT);
+            }
+            return clientRepository.isRedirectUriValid(clientId, redirectUri).flatMap(registered -> {
+                if (!Boolean.TRUE.equals(registered)) {
+                    return errorPage.render(OAuthError.INVALID_REQUEST);
+                }
+                return finishAuthorization(responseType, clientId, redirectUri, state, requestedScopes,
+                        codeChallenge, codeChallengeMethod, nonce, headers);
+            });
+        });
+    }
+
+    /** Continues with checks that may safely redirect back to the already validated client URI. */
+    private Uni<Response> finishAuthorization(String responseType, String clientId, String redirectUri,
+                                              String state, List<String> requestedScopes, String codeChallenge,
+                                              String codeChallengeMethod, String nonce, HttpHeaders headers) {
+        if (responseType == null || state == null) {
             throw new OAuthException(OAuthError.INVALID_REQUEST, redirectUri, state);
         }
         if (!"code".equals(responseType)) {
@@ -81,22 +111,9 @@ public class AuthorizationEndpoint {
         String resolvedMethod = resolvePkceMethod(codeChallenge, codeChallengeMethod, redirectUri, state);
 
         AuthorizationRequestState requestState = new AuthorizationRequestState(
-                clientId, redirectUri, scope, state, null, codeChallenge, resolvedMethod, nonce);
+                clientId, redirectUri, requestedScopes, state, null, codeChallenge, resolvedMethod, nonce);
 
-        return clientRepository.findByClientId(clientId).flatMap(clientOpt -> {
-            if (clientOpt.isEmpty() || !clientOpt.get().enabled) {
-                return Uni.createFrom().failure(new OAuthException(OAuthError.UNAUTHORIZED_CLIENT, redirectUri, state));
-            }
-            return clientRepository.isRedirectUriValid(clientId, redirectUri);
-        }).flatMap(valid -> {
-            if (!Boolean.TRUE.equals(valid)) {
-                return Uni.createFrom().failure(new OAuthException(OAuthError.INVALID_REQUEST, redirectUri, state));
-            }
-            if (scope != null && !scope.isEmpty()) {
-                return clientRepository.isScopeValid(clientId, scope);
-            }
-            return Uni.createFrom().item(true);
-        }).flatMap(scopeValid -> {
+        return clientRepository.isScopeValid(clientId, requestedScopes).flatMap(scopeValid -> {
             if (!Boolean.TRUE.equals(scopeValid)) {
                 return Uni.createFrom().failure(new OAuthException(OAuthError.INVALID_SCOPE, redirectUri, state));
             }
@@ -104,6 +121,10 @@ public class AuthorizationEndpoint {
                     .replaceWith(requestState);
         }).flatMap(savedState -> enrichWithSession(savedState, state, headers))
                 .flatMap(enriched -> redirectForUser(enriched, state));
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private String resolvePkceMethod(String codeChallenge, String codeChallengeMethod,
@@ -149,6 +170,7 @@ public class AuthorizationEndpoint {
             return Uni.createFrom().item(Response.seeOther(
                     OAuthRedirectBuilder.build("/login", Map.of("state", state))).build());
         }
+        // Also holds for a user that was disabled after the session was created.
         return membershipService.canAuthenticate(requestState.getUserId(), requestState.getClientId())
                 .flatMap(member -> {
                     if (!Boolean.TRUE.equals(member)) {

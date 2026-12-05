@@ -210,7 +210,124 @@ class TokenEndpointTest {
         org.junit.jupiter.api.Assertions.assertEquals("user", parsed.get().getClaim("preferred_username"));
         org.junit.jupiter.api.Assertions.assertEquals("user", parsed.get().getClaim("name"));
         org.junit.jupiter.api.Assertions.assertEquals("user@example.com", parsed.get().getClaim("email"));
-        org.junit.jupiter.api.Assertions.assertEquals(Boolean.TRUE, parsed.get().getClaim("email_verified"));
+        // Etheric never verifies e-mail addresses; the claim must not claim otherwise.
+        org.junit.jupiter.api.Assertions.assertEquals(Boolean.FALSE, parsed.get().getClaim("email_verified"));
+    }
+
+    @Test
+    void token_authCode_failedClientAuthentication_doesNotBurnCode() {
+        String code = "retry-after-bad-secret-code";
+        awaitVoid(cacheService.saveAuthorizationCode(code, new AuthorizationCodeData(
+            CONFIDENTIAL_ID, TEST_USER_ID, CONFIDENTIAL_REDIRECT, List.of("openid"), null, null, null
+        ), 600));
+
+        given()
+            .contentType(ContentType.URLENC)
+            .formParam("grant_type", "authorization_code")
+            .formParam("code", code)
+            .formParam("redirect_uri", CONFIDENTIAL_REDIRECT)
+            .formParam("client_id", CONFIDENTIAL_ID)
+            .formParam("client_secret", "wrong-secret")
+        .when()
+            .post("/token")
+        .then()
+            .statusCode(401)
+            .body("error", equalTo("invalid_client"));
+
+        // The code is still valid: it is only claimed once the client has authenticated.
+        given()
+            .contentType(ContentType.URLENC)
+            .formParam("grant_type", "authorization_code")
+            .formParam("code", code)
+            .formParam("redirect_uri", CONFIDENTIAL_REDIRECT)
+            .formParam("client_id", CONFIDENTIAL_ID)
+            .formParam("client_secret", CONFIDENTIAL_SECRET)
+        .when()
+            .post("/token")
+        .then()
+            .statusCode(200)
+            .body("access_token", notNullValue());
+    }
+
+    @Test
+    void token_authCode_failedVerifierConsumesCode() {
+        String code = "consumed-on-bad-verifier-code";
+        awaitVoid(cacheService.saveAuthorizationCode(code, new AuthorizationCodeData(
+            "test-client", TEST_USER_ID, "http://localhost:8080/callback", List.of("openid"),
+            PKCE_CHALLENGE, "S256", null
+        ), 600));
+
+        given()
+            .contentType(ContentType.URLENC)
+            .formParam("grant_type", "authorization_code")
+            .formParam("code", code)
+            .formParam("redirect_uri", "http://localhost:8080/callback")
+            .formParam("client_id", "test-client")
+            .formParam("code_verifier", "wrong-verifier")
+        .when()
+            .post("/token")
+        .then()
+            .statusCode(400)
+            .body("error", equalTo("invalid_grant"));
+
+        // A claimed code is gone for good: it cannot be retried with the right verifier.
+        assertNull(await(cacheService.getAuthorizationCode(code)));
+        given()
+            .contentType(ContentType.URLENC)
+            .formParam("grant_type", "authorization_code")
+            .formParam("code", code)
+            .formParam("redirect_uri", "http://localhost:8080/callback")
+            .formParam("client_id", "test-client")
+            .formParam("code_verifier", PKCE_VERIFIER)
+        .when()
+            .post("/token")
+        .then()
+            .statusCode(400)
+            .body("error", equalTo("invalid_grant"));
+    }
+
+    @Test
+    void token_scope_spaceDelimited_isAccepted() {
+        String code = "space-scope-code";
+        awaitVoid(cacheService.saveAuthorizationCode(code, new AuthorizationCodeData(
+            "test-client", TEST_USER_ID, "http://localhost:8080/callback", List.of("openid", "profile", "email"),
+            PKCE_CHALLENGE, "S256", null
+        ), 600));
+
+        // RFC 6749 §3.3: scope is a space-delimited list in a single parameter.
+        given()
+            .contentType(ContentType.URLENC)
+            .formParam("grant_type", "authorization_code")
+            .formParam("code", code)
+            .formParam("redirect_uri", "http://localhost:8080/callback")
+            .formParam("client_id", "test-client")
+            .formParam("code_verifier", PKCE_VERIFIER)
+            .formParam("scope", "openid profile")
+        .when()
+            .post("/token")
+        .then()
+            .statusCode(200)
+            .body("scope", equalTo("openid profile"));
+    }
+
+    @Test
+    void token_refreshToken_spaceDelimitedScope_isAccepted() {
+        String refreshToken = "space-scope-refresh-token";
+        awaitVoid(cacheService.saveRefreshToken(refreshToken, new RefreshTokenData(
+            TEST_USER_ID, "test-client", List.of("openid", "profile", "email")
+        ), 604800));
+
+        given()
+            .contentType(ContentType.URLENC)
+            .formParam("grant_type", "refresh_token")
+            .formParam("refresh_token", refreshToken)
+            .formParam("client_id", "test-client")
+            .formParam("scope", "profile email")
+        .when()
+            .post("/token")
+        .then()
+            .statusCode(200)
+            .body("scope", equalTo("profile email"));
     }
 
     @Test

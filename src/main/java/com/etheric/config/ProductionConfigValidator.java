@@ -1,5 +1,6 @@
 package com.etheric.config;
 
+import com.etheric.service.JwtService;
 import io.quarkus.arc.profile.IfBuildProfile;
 import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -38,6 +39,7 @@ public class ProductionConfigValidator {
     private final String redisUrl;
     private final String datasourceCredential;
     private final Config config;
+    private final JwtService jwtService;
 
     @Inject
     public ProductionConfigValidator(
@@ -46,14 +48,15 @@ public class ProductionConfigValidator {
             boolean validateInfrastructure,
             @ConfigProperty(name = "etheric.admin.api-key")
             String adminApiKey,
-            @ConfigProperty(name = "quarkus.http.cors")
+            @ConfigProperty(name = "quarkus.http.cors.enabled")
             boolean corsEnabled,
             @ConfigProperty(name = "quarkus.datasource.reactive.url")
             String dbReactiveUrl,
             @ConfigProperty(name = "quarkus.redis.hosts")
             String redisUrl,
             @ConfigProperty(name = DATASOURCE_CREDENTIAL_KEY)
-            String datasourceCredential) {
+            String datasourceCredential,
+            JwtService jwtService) {
         this.config = config;
         this.validateInfrastructure = validateInfrastructure;
         this.adminApiKey = adminApiKey;
@@ -61,12 +64,33 @@ public class ProductionConfigValidator {
         this.dbReactiveUrl = dbReactiveUrl;
         this.redisUrl = redisUrl;
         this.datasourceCredential = datasourceCredential;
+        this.jwtService = jwtService;
     }
 
     void onStart(@Observes StartupEvent event) {
         String corsOrigins = config.getOptionalValue("quarkus.http.cors.origins", String.class).orElse("");
+        validateJwtKeySource(jwtService.isEphemeral(), jwtService.isLoadedFromClasspath());
         validateProductionConfig(adminApiKey, corsEnabled, corsOrigins, dbReactiveUrl, redisUrl, datasourceCredential,
                 validateInfrastructure);
+    }
+
+    /** Rejects signing keys that are throwaway or shipped inside the application. */
+    static void validateJwtKeySource(boolean ephemeral, boolean loadedFromClasspath) {
+        if (ephemeral) {
+            String message = "Production startup blocked: JWT signing uses a throwaway key pair. "
+                    + "Set ETHERIC_JWT_PRIVATE_KEY_LOCATION and ETHERIC_JWT_PUBLIC_KEY_LOCATION to PEM files "
+                    + "kept outside the repository.";
+            LOG.error(message);
+            throw new IllegalStateException(message);
+        }
+
+        if (loadedFromClasspath) {
+            String message = "Production startup blocked: the JWT signing key is loaded from the classpath, "
+                    + "i.e. it is packaged with the application. Point ETHERIC_JWT_PRIVATE_KEY_LOCATION and "
+                    + "ETHERIC_JWT_PUBLIC_KEY_LOCATION to files on disk outside the repository and the jar.";
+            LOG.error(message);
+            throw new IllegalStateException(message);
+        }
     }
 
     static void validateProductionConfig(String adminApiKey, boolean corsEnabled, String corsOrigins,
@@ -80,7 +104,7 @@ public class ProductionConfigValidator {
         }
 
         if (corsEnabled && isUnsafeCorsOrigins(corsOrigins)) {
-            String message = "Production startup blocked: quarkus.http.cors is enabled but origins are blank or wildcard (*). "
+            String message = "Production startup blocked: quarkus.http.cors.enabled is true but origins are blank or wildcard (*). "
                     + "Set ETHERIC_CORS_ORIGINS to explicit origins (comma-separated), "
                     + "or disable CORS with ETHERIC_CORS_ENABLED=false.";
             LOG.error(message);

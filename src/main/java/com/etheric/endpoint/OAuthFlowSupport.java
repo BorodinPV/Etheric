@@ -5,8 +5,10 @@ import com.etheric.repository.ClientRepository;
 import com.etheric.service.AuthorizationCodeService;
 import com.etheric.service.CacheService;
 import com.etheric.service.ConsentService;
+import com.etheric.service.ScopePresentation;
 import com.etheric.service.TokenPolicyService;
 import com.etheric.service.UserClientMembershipService;
+import com.etheric.repository.UserRepository;
 import com.etheric.util.SessionCookieFactory;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +28,8 @@ public class OAuthFlowSupport {
     private final ConsentService consentService;
     private final UserClientMembershipService membershipService;
     private final SecurityAuditLogger securityAuditLogger;
+    private final UserRepository userRepository;
+    private final ScopePresentation scopePresentation;
 
     public ClientRepository clients() {
         return clientRepository;
@@ -57,5 +61,13 @@ public class OAuthFlowSupport {
 
     public SecurityAuditLogger audit() {
         return securityAuditLogger;
+    }
+
+    public UserRepository users() {
+        return userRepository;
+    }
+
+    public ScopePresentation scopes() {
+        return scopePresentation;
     }
 }

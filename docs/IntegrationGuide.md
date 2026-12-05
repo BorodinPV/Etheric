@@ -100,11 +100,15 @@ Content-Type: application/json
 
 | Поле | Описание |
 |------|----------|
-| `client_name` | Отображаемое имя на экране consent |
+| `client_name` | Имя приложения — его видит пользователь на экране запроса доступа |
+| `client_description` | Необязательное описание приложения простыми словами; его видит пользователь на том же экране |
 | `redirect_uris` | Whitelist URI для редиректов после authorize/logout |
 | `scopes` | Разрешённые scope (по умолчанию `openid`, `profile`, `email`) |
 | `grant_types` | По умолчанию `authorization_code`, `refresh_token` |
 | `require_membership` | По умолчанию `true`: только назначенные пользователи. `false` — любой enabled-пользователь (first-party приложения) |
+| `token_endpoint_auth_method` | `client_secret_basic` (по умолчанию, confidential) или `none` (public) — задаёт, как клиент аутентифицируется на `/token` |
+
+Membership выдаёт только администратор (Admin Console или Admin API). Самостоятельная регистрация (`/register`) его не создаёт: новый пользователь сразу доступен клиентам с `require_membership=false`, для остальных его нужно назначить.
 
 ---
 
@@ -117,7 +121,7 @@ GET /authorize?response_type=code
     &client_id={client_id}
     &redirect_uri={encoded_redirect_uri}
     &state={random_state}
-    &scope=openid&scope=profile
+    &scope=openid%20profile
     &code_challenge={pkce_challenge}
     &code_challenge_method=S256
     &nonce={random_nonce}
@@ -129,19 +133,23 @@ GET /authorize?response_type=code
 | `client_id` | да | Id зарегистрированного клиента |
 | `redirect_uri` | да | Должен быть в whitelist клиента |
 | `state` | да | Случайная строка; проверьте при callback |
-| `scope` | нет | Повторяемые query-параметры |
+| `scope` | нет | Список через пробел в одном параметре (RFC 6749 §3.3): `scope=openid profile`. Повторение параметра (`scope=openid&scope=profile`) тоже принимается |
 | `code_challenge` | рекомендуется | PKCE challenge |
-| `code_challenge_method` | нет | `S256` (default) или `plain` |
+| `code_challenge_method` | нет | `S256` (по умолчанию); `plain` отклоняется |
 | `nonce` | для OIDC | Включается в `id_token` при scope `openid` |
 
 **Успех:** редирект на `{redirect_uri}?code=…&state=…`
 
-**Ошибка (до выдачи кода):** редирект на `{redirect_uri}?error=…&error_description=…&state=…`
+**Ошибка (до выдачи кода):** редирект на `{redirect_uri}?error=…&error_description=…&state=…` — но только если клиент и `redirect_uri` уже проверены. При неизвестном или отключённом клиенте, либо незарегистрированном `redirect_uri`, редиректа нет: Etheric показывает свою страницу ошибки (`400`), как требует RFC 6749 §4.1.2.1.
 
 ### 3.2. Шаг 2 — login и consent
 
 Браузер проходит HTML-страницы `/login` и `/consent` на том же origin, что и authorization server.  
 При повторном входе consent может быть пропущен («remember consent»).
+
+Страницы Etheric нельзя открыть во фрейме: ответы идут с `X-Frame-Options: DENY` и `Content-Security-Policy: …; frame-ancestors 'none'`. Открывайте авторизацию обычным переходом на `/authorize` (или в отдельном окне), не через `<iframe>`. Страницы не кэшируются (`Cache-Control: no-store`).
+
+На экране запроса доступа пользователь видит имя и описание клиента, аккаунт, под которым выполнен вход, и что именно получит приложение. Стандартные scope объяснены словами: `openid` — подтверждение входа и идентификатор аккаунта, `profile` — логин, `email` — адрес почты. Любой другой scope показывается под своим исходным именем: что он даёт, знает только само приложение. Поэтому `client_name` и `client_description` пишите для пользователя, а не для разработчика.
 
 ### 3.3. Шаг 3 — обмен кода на токены
 
@@ -170,7 +178,9 @@ grant_type=authorization_code
 &code_verifier={pkce_verifier}
 ```
 
-> Etheric определяет режим по auth code: если при `/authorize` был передан `code_challenge`, секрет **не требуется** (как public client в Keycloak). Без PKCE — `client_secret` **обязателен**.
+> Режим определяется настройкой клиента `token_endpoint_auth_method`, а не наличием PKCE. `none` (public) — секрет не нужен, но PKCE обязателен: код, выданный без `code_challenge`, обменять нельзя (`invalid_client`). `client_secret_basic` (confidential) — секрет обязателен всегда, даже с PKCE.
+>
+> Код одноразовый и погашается при первом обмене. Если аутентификация клиента не прошла, код остаётся действительным; после неудачной проверки `redirect_uri` или `code_verifier` он считается использованным — повторный обмен вернёт `invalid_grant`.
 
 **Аутентификация confidential client** — form-параметры **или** Basic Auth:
 
@@ -217,10 +227,12 @@ grant_type=refresh_token
 &client_id={client_id}
 ```
 
-`client_secret` **не обязателен** (если передан — проверяется). Public clients (SPA) обновляют токены только с `client_id`, как в Keycloak.
+Для public-клиента достаточно `client_id` (refresh-токен сам служит подтверждением). Confidential-клиент обязан передать `client_secret` (form-параметры или Basic Auth).
 
 Старый refresh-токен **отзывается** при выдаче нового (rotation).  
 При scope `openid` в ответе также возвращается новый `id_token`.
+
+Обновление вернёт `invalid_grant`, если пользователь отключён или удалён, лишился membership у клиента с `require_membership=true`, либо его токены отозваны (смена пароля или отключение через Admin). Те же проверки действуют при обмене кода.
 
 ---
 
@@ -246,7 +258,7 @@ GET /.well-known/jwks.json
 | `scopes` | Массив scope (`["openid","profile"]`) |
 | `groups` | Роли пользователя из PostgreSQL |
 | `preferred_username` / `name` | При scope `profile` |
-| `email` / `email_verified` | При scope `email` |
+| `email` / `email_verified` | При scope `email`. `email_verified` всегда `false`: Etheric не подтверждает e-mail |
 
 Access-токен **не содержит `aud`**. Привязка к клиенту хранится в Redis и отдаётся через introspection. `id_token` содержит `aud` = `client_id`.
 
@@ -284,6 +296,8 @@ token={access_or_refresh_token}
 
 **Неактивный:** `{ "active": false }`
 
+Токен активен, только пока есть запись о нём в Redis и он не отозван. Одной верной подписи JWT недостаточно: поддельный токен, токен, отозванный через `/revoke` или вместе с токенами пользователя (смена пароля, отключение), и `id_token` возвращают `active: false`.
+
 ### 6.2. Revocation — `POST /revoke`
 
 Отзыв access или refresh токена (RFC 7009):
@@ -293,7 +307,7 @@ token={token}
 &token_type_hint=refresh_token
 ```
 
-Успех: `200` (даже если токен уже недействителен).
+Успех: `200` (даже если токен уже недействителен). Отозванный токен сразу отвечает `active: false` на introspection.
 
 > **Public clients (SPA):** `/introspect` и `/revoke` нельзя вызывать из браузера — нужен `client_secret`. В dev см. [`examples/spa-demo`](../examples/spa-demo/README.md#dev-only-introspection--revocation-proxy): Vite middleware проксирует запросы с `test-client:secret` на сервере. В production — backend/BFF.
 
@@ -325,16 +339,18 @@ GET /logout?redirect_uri={optional}
 |---------|------------------|
 | `invalid_request` | Отсутствует обязательный параметр |
 | `invalid_client` | Неверные client credentials |
-| `invalid_grant` | Неверный/истёкший code или refresh token |
+| `invalid_grant` | Неверный/истёкший/уже использованный code или refresh token; пользователь отключён, без membership или его токены отозваны |
 | `unsupported_grant_type` | Неподдерживаемый `grant_type` |
 | `access_denied` | Пользователь отклонил consent |
 | `unauthorized` | Admin API без ключа |
-| `not_found` | Admin: ресурс не найден |
+| `not_found` | Admin: ресурс не найден; также неизвестный маршрут (`404`) |
 | `conflict` | Admin: дубликат username/client_id |
 
 ### Authorize (redirect)
 
-Ошибки передаются query-параметрами `error` и `error_description` на `redirect_uri`.
+Ошибки передаются query-параметрами `error` и `error_description` на `redirect_uri` — только после того, как клиент и `redirect_uri` проверены. Иначе (неизвестный клиент, незарегистрированный `redirect_uri`) Etheric показывает свою страницу ошибки без редиректа.
+
+Неизвестный маршрут и неподдерживаемый метод отвечают обычными `404` / `405` с тем же JSON-телом, а не `500`.
 
 ---
 
@@ -352,20 +368,20 @@ GET /logout?redirect_uri={optional}
 
 ## 10. Пример полного потока (curl)
 
-### Confidential client (`confidential-demo` или `test-client` без PKCE)
+### Confidential client (`confidential-demo`, без PKCE)
 
 ```bash
 # 1. Authorize (откройте в браузере после login/consent)
-open "http://localhost:8080/authorize?response_type=code&client_id=test-client&redirect_uri=http://localhost:8080/callback&state=xyz&scope=openid"
+open "http://localhost:8080/authorize?response_type=code&client_id=confidential-demo&redirect_uri=http://localhost:5174/callback&state=xyz&scope=openid"
 
 # 2. Token exchange (client_secret обязателен — PKCE не использовался)
 curl -s -X POST http://localhost:8080/token \
   -H "Content-Type: application/x-www-form-urlencoded" \
   -d "grant_type=authorization_code" \
   -d "code=AUTH_CODE_FROM_CALLBACK" \
-  -d "redirect_uri=http://localhost:8080/callback" \
-  -d "client_id=test-client" \
-  -d "client_secret=secret"
+  -d "redirect_uri=http://localhost:5174/callback" \
+  -d "client_id=confidential-demo" \
+  -d "client_secret=confidential-secret"
 ```
 
 ### Public client + PKCE (`test-client`, SPA demo redirect)
@@ -398,12 +414,12 @@ Introspection и revoke для public client — только server-side. См.
 ```bash
 # 3. Introspect (требует client_secret — server-side only)
 curl -s -X POST http://localhost:8080/introspect \
-  -u "test-client:secret" \
+  -u "confidential-demo:confidential-secret" \
   -d "token=ACCESS_TOKEN"
 
 # 4. Revoke refresh token (требует client_secret — server-side only)
 curl -s -X POST http://localhost:8080/revoke \
-  -u "test-client:secret" \
+  -u "confidential-demo:confidential-secret" \
   -d "token=REFRESH_TOKEN"
 ```
 
@@ -537,8 +553,10 @@ k6 run scripts\loadtest\etheric.k6.js -e BASE_URL=http://localhost:8080
 
 ## 12. Rate limiting
 
-На `/authorize`, `/login`, `/token`, POST `/consent` действует rate limiting (Redis).  
+На `/authorize`, `/login`, `/token`, POST `/consent` действует rate limiting (Redis), отдельное ведро на IP клиента.  
 При превышении лимита: `429` с `error=temporarily_unavailable`.
+
+IP берётся из соединения. Заголовок `X-Forwarded-For` из запроса не читается — его можно подделать. За reverse proxy включите `quarkus.http.proxy.proxy-address-forwarding` (`ETHERIC_PROXY_ADDRESS_FORWARDING=true`), тогда адрес клиента берётся из заголовков прокси.
 
 ---
 
@@ -549,7 +567,8 @@ k6 run scripts\loadtest\etheric.k6.js -e BASE_URL=http://localhost:8080
 | [README.md](../README.md) | Запуск, конфигурация, Admin API, production |
 | [Etheric.md](Etheric.md) | Архитектура, статус реализации |
 | [scripts/loadtest/](../scripts/loadtest/) | k6-сценарий (`etheric.k6.js`) |
-| [scripts/macos/](../scripts/macos/) | Запуск и load test (macOS/Linux) |
+| [scripts/macos/](../scripts/macos/) | Запуск и load test (macOS) |
+| [scripts/linux/](../scripts/linux/) | Запуск и load test (Linux) |
 | [examples/spa-demo](../examples/spa-demo) | Public client + PKCE (`:5173`) |
 | [examples/confidential-demo](../examples/confidential-demo) | Confidential BFF + `client_secret` (`:5174`) |
 | [scripts/windows/](../scripts/windows/) | Запуск и load test (Windows) |

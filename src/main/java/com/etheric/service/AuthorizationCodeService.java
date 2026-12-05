@@ -47,11 +47,14 @@ public class AuthorizationCodeService {
                         requestState.getRedirectUri(), code, requestState.getState())).build());
     }
 
-    public Uni<Void> markCodeUsed(String code) {
-        return cacheService.deleteAuthorizationCode(code)
-                .flatMap(v -> authorizationCodeRepository.markUsed(code)
-                        .onFailure().invoke(e -> LOG.warnf("PG auth code mark-used failed: %s", e.getMessage()))
-                        .onFailure().recoverWithNull())
+    /**
+     * Records in the PostgreSQL backup that the code was consumed. The Redis entry is claimed
+     * separately and atomically by {@code CacheService.consumeAuthorizationCode}.
+     */
+    public Uni<Void> markCodeConsumed(String code) {
+        return authorizationCodeRepository.markUsed(code)
+                .onFailure().invoke(e -> LOG.warnf("PG auth code mark-used failed: %s", e.getMessage()))
+                .onFailure().recoverWithNull()
                 .replaceWithVoid();
     }
 }

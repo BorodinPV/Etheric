@@ -77,7 +77,7 @@ class RegistrationEndpointTest {
     }
 
     @Test
-    void postRegister_validData_assignsMembershipAndRedirectsToLogin() {
+    void postRegister_validData_createsUserWithoutMembershipAndRedirectsToLogin() {
         String username = "reg-user-" + UUID.randomUUID().toString().substring(0, 8);
         RegisterChallenge challenge = openRegister(null, "test-client", null);
 
@@ -97,7 +97,10 @@ class RegistrationEndpointTest {
 
         var user = await(() -> userRepository.findByUsername(username));
         assertTrue(user.isPresent());
-        assertTrue(await(() -> membershipService.isMember(user.get().id.toString(), "test-client")));
+        // Membership is granted by an administrator only; self-registration must not hand out access
+        // to clients that require it. client_id in the form is caller-supplied and proves nothing.
+        assertFalse(await(() -> membershipService.isMember(user.get().id.toString(), "test-client")));
+        assertFalse(await(() -> membershipService.isMember(user.get().id.toString(), "confidential-demo")));
     }
 
     @Test
@@ -150,7 +153,9 @@ class RegistrationEndpointTest {
 
         var user = await(() -> userRepository.findByUsername(username));
         assertTrue(user.isPresent());
-        assertTrue(await(() -> membershipService.isMember(user.get().id.toString(), "test-client")));
+        // test-client has require_membership=false, so the fresh user reaches the consent screen
+        // without any membership.
+        assertFalse(await(() -> membershipService.isMember(user.get().id.toString(), "test-client")));
     }
 
     @Test

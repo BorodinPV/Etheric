@@ -42,4 +42,36 @@ class GlobalExceptionMapperTest {
         assertNotNull(response.getEntity());
         assertTrue(response.getEntity().toString().contains("server_error"));
     }
+
+    @Test
+    void toResponse_unknownRoute_keeps404() {
+        Response response = mapper.toResponse(new jakarta.ws.rs.NotFoundException("no such resource"));
+
+        assertEquals(404, response.getStatus());
+        assertTrue(response.getEntity().toString().contains("not_found"));
+    }
+
+    @Test
+    void toResponse_unsupportedMethod_keeps405() {
+        Response response = mapper.toResponse(new jakarta.ws.rs.NotAllowedException("GET not allowed"));
+
+        assertEquals(405, response.getStatus());
+        assertTrue(response.getEntity().toString().contains("method_not_allowed"));
+    }
+
+    @Test
+    void toResponse_badRequest_keeps400() {
+        Response response = mapper.toResponse(new jakarta.ws.rs.BadRequestException("malformed"));
+
+        assertEquals(400, response.getStatus());
+        assertTrue(response.getEntity().toString().contains("invalid_request"));
+    }
+
+    @Test
+    void toResponse_httpServerError_stays500() {
+        Response response = mapper.toResponse(new jakarta.ws.rs.ServiceUnavailableException());
+
+        assertEquals(500, response.getStatus());
+        assertTrue(response.getEntity().toString().contains("server_error"));
+    }
 }

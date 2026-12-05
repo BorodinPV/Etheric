@@ -34,21 +34,35 @@ public class UserClientMembershipService {
     }
 
     /**
-     * Whether the user may complete OAuth for this client.
-     * Honours {@code require_membership}: when false, any authenticated user is allowed.
+     * Whether the user may complete OAuth for this client. The user must exist and be enabled;
+     * then {@code require_membership} decides: when false, any enabled user is allowed.
+     * <p>
+     * Called on every authorize, consent and token request, so a disabled account or a revoked
+     * membership takes effect immediately, including for live sessions and refresh tokens.
      */
     public Uni<Boolean> canAuthenticate(String userId, String clientId) {
         if (userId == null || userId.isBlank() || clientId == null || clientId.isBlank()) {
             return Uni.createFrom().item(false);
         }
-        return clientRepository.findByClientId(clientId).flatMap(opt -> {
-            if (opt.isEmpty()) {
+        UUID userUuid;
+        try {
+            userUuid = UUID.fromString(userId);
+        } catch (IllegalArgumentException e) {
+            return Uni.createFrom().item(false);
+        }
+        return userRepository.findUserById(userUuid).flatMap(userOpt -> {
+            if (userOpt.isEmpty() || !userOpt.get().enabled) {
                 return Uni.createFrom().item(false);
             }
-            if (!opt.get().requireMembership) {
-                return Uni.createFrom().item(true);
-            }
-            return isMember(userId, clientId);
+            return clientRepository.findByClientId(clientId).flatMap(opt -> {
+                if (opt.isEmpty()) {
+                    return Uni.createFrom().item(false);
+                }
+                if (!opt.get().requireMembership) {
+                    return Uni.createFrom().item(true);
+                }
+                return isMember(userId, clientId);
+            });
         });
     }
 

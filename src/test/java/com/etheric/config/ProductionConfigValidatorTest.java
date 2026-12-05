@@ -91,6 +91,27 @@ class ProductionConfigValidatorTest {
     }
 
     @Test
+    void validateJwtKeySource_filesOutsideApplication_passes() {
+        assertDoesNotThrow(() -> ProductionConfigValidator.validateJwtKeySource(false, false));
+    }
+
+    @Test
+    void validateJwtKeySource_throwawayKeyPair_throws() {
+        IllegalStateException error = assertThrows(IllegalStateException.class, () ->
+                ProductionConfigValidator.validateJwtKeySource(true, false));
+
+        assertTrue(error.getMessage().contains("ETHERIC_JWT_PRIVATE_KEY_LOCATION"));
+    }
+
+    @Test
+    void validateJwtKeySource_classpathKey_throws() {
+        IllegalStateException error = assertThrows(IllegalStateException.class, () ->
+                ProductionConfigValidator.validateJwtKeySource(false, true));
+
+        assertTrue(error.getMessage().contains("classpath"));
+    }
+
+    @Test
     void isUnsafeCorsOrigins_detectsBlankAndWildcard() {
         assertTrue(ProductionConfigValidator.isUnsafeCorsOrigins(null));
         assertTrue(ProductionConfigValidator.isUnsafeCorsOrigins("  "));

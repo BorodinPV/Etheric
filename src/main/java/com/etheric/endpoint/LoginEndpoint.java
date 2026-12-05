@@ -6,11 +6,13 @@ import com.etheric.model.SessionData;
 import com.etheric.repository.UserRepository;
 import com.etheric.service.AuthSessionService;
 import com.etheric.service.CacheService;
+import com.etheric.util.ClientIpResolver;
 import com.etheric.util.SessionCookieFactory;
 import io.quarkus.qute.Location;
 import io.quarkus.qute.Template;
 import io.quarkus.qute.TemplateInstance;
 import io.smallrye.mutiny.Uni;
+import io.vertx.core.http.HttpServerRequest;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.*;
 
@@ -76,7 +78,8 @@ public class LoginEndpoint {
             @FormParam("password") String password,
             @FormParam("state") String state,
             @FormParam("csrf_token") String csrfToken,
-            @Context HttpHeaders headers) {
+            @Context HttpHeaders headers,
+            @Context HttpServerRequest request) {
 
         return authSessionService.resolveOAuthPolicy(state).flatMap(policy -> {
             String sessionId = sessionCookieFactory.extractSessionId(headers, policy);
@@ -91,7 +94,7 @@ public class LoginEndpoint {
                             .entity("Invalid CSRF token").build());
                 }
                 return userRepository.authenticate(username, password).flatMap(userOpt -> {
-                    String ip = SecurityAuditLogger.resolveClientIp(headers);
+                    String ip = ClientIpResolver.resolve(request);
                     if (userOpt.isEmpty()) {
                         securityAuditLogger.loginFailed(username, ip);
                         return renderLoginError(sessionId, session, state, policy);

@@ -65,8 +65,58 @@ public class CacheService {
         return get(AUTH_CODE_PREFIX + code, AuthorizationCodeData.class);
     }
 
+    /**
+     * Atomically claims an authorization code: the entry is removed and returned in one step, so a
+     * code can be redeemed at most once even when two requests race.
+     *
+     * @return the code data, or {@code null} when it is unknown, expired or already claimed
+     */
+    public Uni<AuthorizationCodeData> consumeAuthorizationCode(String code) {
+        return getdel(AUTH_CODE_PREFIX + code, AuthorizationCodeData.class);
+    }
+
     public Uni<Void> deleteAuthorizationCode(String code) {
         return delete(AUTH_CODE_PREFIX + code);
+    }
+
+    private static String userTokensRevokedBeforeKey(String userId) {
+        return "auth:user:" + userId + ":tokens-revoked-before";
+    }
+
+    /**
+     * Revokes every access and refresh token issued to the user so far. Tokens carry their issue
+     * time, so this is one marker per user rather than a list of tokens; it is overwritten on each
+     * call and kept without a TTL because refresh-token lifetimes are configured per client.
+     */
+    public Uni<Void> revokeUserTokens(String userId) {
+        String key = userTokensRevokedBeforeKey(userId);
+        return withRetry(values.set(key, Long.toString(System.currentTimeMillis())), "revokeUserTokens")
+                .replaceWithVoid();
+    }
+
+    /**
+     * True when the token entry was issued before its user's tokens were revoked.
+     * Entries without an issue time (written before this field existed) count as revoked.
+     */
+    public Uni<Boolean> isRevokedForUser(String userId, long issuedAt) {
+        if (userId == null || userId.isBlank()) {
+            return Uni.createFrom().item(false);
+        }
+        return withRetry(values.get(userTokensRevokedBeforeKey(userId)), "userTokensRevokedBefore")
+                .map(this::parseRevocationMarker)
+                .map(revokedBefore -> revokedBefore != null && issuedAt <= revokedBefore);
+    }
+
+    private Long parseRevocationMarker(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw);
+        } catch (NumberFormatException e) {
+            // A corrupt marker must not resurrect tokens.
+            return Long.MAX_VALUE;
+        }
     }
 
     public Uni<Void> saveAccessToken(String token, AccessTokenData data, long ttlSeconds) {
@@ -254,15 +304,13 @@ public class CacheService {
     }
 
     public Uni<Boolean> checkRateLimit(String bucket, int maxRequests, long windowSeconds) {
-        String key = "rate:" + bucket;
+        // The window index in the key makes every window a fresh counter, and re-applying the TTL on
+        // every increment means a failed EXPIRE can never leave a bucket blocked for good.
+        long window = Math.max(1, windowSeconds);
+        String key = "rate:" + bucket + ":" + (System.currentTimeMillis() / 1000 / window);
         return withRetry(values.incr(key), "rateLimit.incr")
-                .flatMap(count -> {
-                    if (count == 1) {
-                        return withRetry(keys.expire(key, Duration.ofSeconds(windowSeconds)), "rateLimit.expire")
-                                .replaceWith(count);
-                    }
-                    return Uni.createFrom().item(count);
-                })
+                .flatMap(count -> withRetry(keys.expire(key, Duration.ofSeconds(window)), "rateLimit.expire")
+                        .replaceWith(count))
                 .map(count -> count <= maxRequests)
                 .onFailure().invoke(e -> LOG.errorf("Rate limit check failed for bucket %s: %s", bucket, e.getMessage()))
                 .onFailure().recoverWithItem(true);
@@ -279,16 +327,23 @@ public class CacheService {
     }
 
     private <T> Uni<T> get(String key, Class<T> type) {
-        return withRetry(values.get(key), "get:" + key).flatMap(json -> {
-            if (json == null) {
-                return Uni.createFrom().nullItem();
-            }
-            try {
-                return Uni.createFrom().item(objectMapper.readValue(json, type));
-            } catch (JsonProcessingException e) {
-                return Uni.createFrom().failure(new IllegalStateException("Failed to deserialize cache value", e));
-            }
-        });
+        return withRetry(values.get(key), "get:" + key).flatMap(json -> deserialize(key, json, type));
+    }
+
+    /** Removes the key and returns its previous value in a single {@code GETDEL}. */
+    private <T> Uni<T> getdel(String key, Class<T> type) {
+        return withRetry(values.getdel(key), "getdel:" + key).flatMap(json -> deserialize(key, json, type));
+    }
+
+    private <T> Uni<T> deserialize(String key, String json, Class<T> type) {
+        if (json == null) {
+            return Uni.createFrom().nullItem();
+        }
+        try {
+            return Uni.createFrom().item(objectMapper.readValue(json, type));
+        } catch (JsonProcessingException e) {
+            return Uni.createFrom().failure(new IllegalStateException("Failed to deserialize cache value", e));
+        }
     }
 
     private Uni<Void> deleteSessionKey(String sessionId) {

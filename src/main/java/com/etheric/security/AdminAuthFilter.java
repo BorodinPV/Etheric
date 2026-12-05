@@ -1,6 +1,7 @@
 package com.etheric.security;
 
 import com.etheric.config.EthericAdminConfig;
+import com.etheric.repository.UserRepository;
 import com.etheric.service.AdminConsoleAuthService;
 import com.etheric.service.CacheService;
 import com.etheric.util.AdminSessionCookieFactory;
@@ -10,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.jboss.logging.Logger;
 import org.jboss.resteasy.reactive.server.ServerRequestFilter;
 
 import java.net.URI;
@@ -29,8 +31,11 @@ public class AdminAuthFilter {
 
     private static final Pattern STATIC_ASSET_PATH = Pattern.compile("^admin/[^/]+\\.(css|js)$");
 
+    private static final Logger LOG = Logger.getLogger(AdminAuthFilter.class);
+
     private final EthericAdminConfig adminConfig;
     private final CacheService cacheService;
+    private final UserRepository userRepository;
 
     @ServerRequestFilter(preMatching = true)
     public Uni<Response> filter(ContainerRequestContext requestContext) {
@@ -75,13 +80,24 @@ public class AdminAuthFilter {
             return Uni.createFrom().item(redirectToLogin(path));
         }
 
-        return cacheService.getAdminSession(sessionId).map(session -> {
+        return cacheService.getAdminSession(sessionId).flatMap(session -> {
             if (session == null || session.getUserId() == null) {
-                return redirectToLogin(path);
+                return Uni.createFrom().item(redirectToLogin(path));
             }
-            requestContext.setProperty(AdminConsoleAuthService.SESSION_PROPERTY, session);
-            requestContext.setProperty(AdminConsoleAuthService.SESSION_ID_PROPERTY, sessionId);
-            return null;
+            // The admin role and enabled state are re-checked on every request, so revoking them
+            // takes effect at once instead of when the session expires.
+            return userRepository.findUserById(session.getUserId()).flatMap(userOpt -> {
+                boolean stillAdmin = userOpt.isPresent() && userOpt.get().enabled
+                        && AdminConsoleAuthService.hasAdminRole(userOpt.get().roles);
+                if (!stillAdmin) {
+                    LOG.warnf("Admin session ended: user %s is no longer an enabled admin", session.getUserId());
+                    return cacheService.deleteAdminSession(sessionId)
+                            .replaceWith(redirectToLogin(path));
+                }
+                requestContext.setProperty(AdminConsoleAuthService.SESSION_PROPERTY, session);
+                requestContext.setProperty(AdminConsoleAuthService.SESSION_ID_PROPERTY, sessionId);
+                return Uni.createFrom().nullItem();
+            });
         });
     }
 

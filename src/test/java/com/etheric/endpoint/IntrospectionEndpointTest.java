@@ -114,4 +114,95 @@ class IntrospectionEndpointTest {
             .statusCode(401)
             .body("error", equalTo("invalid_client"));
     }
+
+    @Test
+    void introspect_signedTokenNeverIssued_returnsInactive() {
+        // A valid signature is not enough: without a Redis entry the token was never issued by Etheric.
+        String forged = jwtService.generateAccessToken(TEST_USER_ID, List.of("user"), List.of("openid"));
+
+        for (String hint : new String[]{null, "access_token", "refresh_token"}) {
+            var request = given()
+                    .contentType(ContentType.URLENC)
+                    .header("Authorization", basicAuth())
+                    .formParam("token", forged);
+            if (hint != null) {
+                request = request.formParam("token_type_hint", hint);
+            }
+            request.when()
+                .post("/introspect")
+            .then()
+                .statusCode(200)
+                .body("active", equalTo(false));
+        }
+    }
+
+    @Test
+    void introspect_idToken_returnsInactive() {
+        // ID tokens are meant for the client, not as bearer credentials for resource servers.
+        String idToken = jwtService.generateIdToken(TEST_USER_ID, "test-client", "nonce", List.of("openid"), null, null);
+
+        given()
+            .contentType(ContentType.URLENC)
+            .header("Authorization", basicAuth())
+            .formParam("token", idToken)
+        .when()
+            .post("/introspect")
+        .then()
+            .statusCode(200)
+            .body("active", equalTo(false));
+    }
+
+    @Test
+    void introspect_revokedAccessToken_returnsInactive() {
+        String accessToken = jwtService.generateAccessToken(TEST_USER_ID, List.of("user"), List.of("openid"));
+        awaitVoid(cacheService.saveAccessToken(accessToken, new AccessTokenData(
+            TEST_USER_ID, "test-client", List.of("openid"), System.currentTimeMillis() / 1000 + 3600
+        ), 3600));
+
+        given()
+            .contentType(ContentType.URLENC)
+            .header("Authorization", basicAuth())
+            .formParam("token", accessToken)
+            .when()
+            .post("/revoke")
+            .then()
+            .statusCode(200);
+
+        // No hint: previously the signature fallback reported a revoked token as still active.
+        given()
+            .contentType(ContentType.URLENC)
+            .header("Authorization", basicAuth())
+            .formParam("token", accessToken)
+        .when()
+            .post("/introspect")
+        .then()
+            .statusCode(200)
+            .body("active", equalTo(false));
+    }
+
+    @Test
+    void introspect_tokenRevokedWithUser_returnsInactive() throws InterruptedException {
+        String accessToken = jwtService.generateAccessToken(TEST_USER_ID, List.of("user"), List.of("openid"));
+        awaitVoid(cacheService.saveAccessToken(accessToken, new AccessTokenData(
+            TEST_USER_ID, "test-client", List.of("openid"), System.currentTimeMillis() / 1000 + 3600
+        ), 3600));
+        String refreshToken = jwtService.generateRefreshToken(TEST_USER_ID, List.of("user"), List.of("openid"));
+        awaitVoid(cacheService.saveRefreshToken(refreshToken, new RefreshTokenData(
+            TEST_USER_ID, "test-client", List.of("openid")
+        ), 604800));
+        Thread.sleep(5);
+        awaitVoid(() -> cacheService.revokeUserTokens(TEST_USER_ID));
+
+        for (String token : List.of(accessToken, refreshToken)) {
+            given()
+                .contentType(ContentType.URLENC)
+                .header("Authorization", basicAuth())
+                .formParam("token", token)
+            .when()
+                .post("/introspect")
+            .then()
+                .statusCode(200)
+                .body("active", equalTo(false));
+        }
+    }
 }

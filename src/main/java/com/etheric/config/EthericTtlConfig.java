@@ -27,4 +27,8 @@ public interface EthericTtlConfig {
     Optional<String> privateKeyLocation();
 
     Optional<String> publicKeyLocation();
+
+    /** Allow a random throwaway key pair when no PEM files are found (dev and tests only). */
+    @WithDefault("false")
+    boolean allowEphemeralKeys();
 }

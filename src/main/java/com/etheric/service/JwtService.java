@@ -56,6 +56,8 @@ public class JwtService {
     private RSAPrivateKey privateKey;
     private String keyId;
     private SignatureAlgorithm signatureAlgorithm;
+    private boolean ephemeral;
+    private boolean loadedFromClasspath;
 
     @PostConstruct
     public void init() {
@@ -65,21 +67,50 @@ public class JwtService {
         Optional<String> publicLoc = ttlConfig.publicKeyLocation();
 
         if (privateLoc.isPresent() && publicLoc.isPresent()) {
+            KeySource source = new KeySource();
             try {
-                RSAPrivateKey loadedPrivate = loadPrivateKey(privateLoc.get());
-                RSAPublicKey loadedPublic = loadPublicKey(publicLoc.get());
+                RSAPrivateKey loadedPrivate = loadPrivateKey(privateLoc.get(), source);
+                RSAPublicKey loadedPublic = loadPublicKey(publicLoc.get(), source);
                 if (loadedPrivate != null && loadedPublic != null) {
+                    requireMatchingPair(loadedPrivate, loadedPublic);
                     privateKey = loadedPrivate;
                     publicKey = loadedPublic;
                     keyId = deriveKeyId(publicKey);
-                    LOG.infof("RSA key pair loaded from PEM (kid=%s)", keyId);
+                    loadedFromClasspath = source.fromClasspath;
+                    LOG.infof("RSA key pair loaded from PEM (kid=%s, source=%s)",
+                            keyId, source.fromClasspath ? "classpath" : "file system");
                     return;
                 }
+                LOG.warnf("Configured RSA key pair not found at %s / %s", privateLoc.get(), publicLoc.get());
             } catch (IOException | GeneralSecurityException | IllegalArgumentException e) {
                 LOG.warnf("Failed to load RSA keys from PEM: %s", e.getMessage());
             }
         }
+
+        if (!ttlConfig.allowEphemeralKeys()) {
+            throw new IllegalStateException("RSA key pair for JWT signing is not configured. Point "
+                    + "etheric.jwt.private-key-location / etheric.jwt.public-key-location "
+                    + "(ETHERIC_JWT_PRIVATE_KEY_LOCATION / ETHERIC_JWT_PUBLIC_KEY_LOCATION) to PEM files "
+                    + "kept outside the repository and the application jar.");
+        }
         generateEphemeralKeys();
+    }
+
+    /** Fails fast when the configured public key does not belong to the configured private key. */
+    private void requireMatchingPair(RSAPrivateKey loadedPrivate, RSAPublicKey loadedPublic) {
+        long now = System.currentTimeMillis() / 1000;
+        try {
+            String probe = Jwt.issuer(ttlConfig.issuer())
+                    .subject("key-pair-check")
+                    .issuedAt(now)
+                    .expiresAt(now + 60)
+                    .jws().algorithm(signatureAlgorithm)
+                    .sign(loadedPrivate);
+            jwtParser.verify(probe, loadedPublic);
+        } catch (ParseException | RuntimeException e) {
+            throw new IllegalStateException(
+                    "etheric.jwt.public-key-location does not match etheric.jwt.private-key-location", e);
+        }
     }
 
     private SignatureAlgorithm resolveSignatureAlgorithm(String algorithm) {
@@ -97,7 +128,8 @@ public class JwtService {
     }
 
     private void generateEphemeralKeys() {
-        LOG.warn("Using ephemeral RSA key pair for JWT signing (dev only)");
+        ephemeral = true;
+        LOG.warn("Using a throwaway RSA key pair for JWT signing (dev/test only; tokens do not survive a restart)");
         try {
             KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("RSA");
             keyPairGenerator.initialize(2048);
@@ -120,8 +152,9 @@ public class JwtService {
         }
     }
 
-    private RSAPrivateKey loadPrivateKey(String location) throws IOException, GeneralSecurityException {
-        try (InputStream is = openKeyStream(location)) {
+    private RSAPrivateKey loadPrivateKey(String location, KeySource source)
+            throws IOException, GeneralSecurityException {
+        try (InputStream is = openKeyStream(location, source)) {
             if (is == null) {
                 return null;
             }
@@ -131,8 +164,9 @@ public class JwtService {
         }
     }
 
-    private RSAPublicKey loadPublicKey(String location) throws IOException, GeneralSecurityException {
-        try (InputStream is = openKeyStream(location)) {
+    private RSAPublicKey loadPublicKey(String location, KeySource source)
+            throws IOException, GeneralSecurityException {
+        try (InputStream is = openKeyStream(location, source)) {
             if (is == null) {
                 return null;
             }
@@ -142,10 +176,11 @@ public class JwtService {
         }
     }
 
-    private InputStream openKeyStream(String location) throws IOException {
+    private InputStream openKeyStream(String location, KeySource source) throws IOException {
         String path = location.startsWith("classpath:") ? location.substring("classpath:".length()) : location;
         InputStream classpathStream = getClass().getClassLoader().getResourceAsStream(path);
         if (classpathStream != null) {
+            source.fromClasspath = true;
             return classpathStream;
         }
         Path filePath = Path.of(path);
@@ -153,6 +188,11 @@ public class JwtService {
             return Files.newInputStream(filePath);
         }
         return null;
+    }
+
+    /** Tracks where the configured PEM files were read from (classpath or file system). */
+    private static final class KeySource {
+        private boolean fromClasspath;
     }
 
     private byte[] readPemBytes(InputStream is) throws IOException {
@@ -240,7 +280,8 @@ public class JwtService {
         }
         if (scopes.contains("email") && email != null) {
             builder.claim("email", email);
-            builder.claim("email_verified", true);
+            // Etheric never verifies e-mail addresses, so the claim must not assert otherwise.
+            builder.claim("email_verified", false);
         }
         if (scopes.contains("profile") && username != null) {
             builder.claim("preferred_username", username);
@@ -307,5 +348,15 @@ public class JwtService {
 
     public String getIssuer() {
         return ttlConfig.issuer();
+    }
+
+    /** True when no PEM files were found and a random process-local key pair is in use. */
+    public boolean isEphemeral() {
+        return ephemeral;
+    }
+
+    /** True when the signing key was read from the classpath, i.e. it is packaged with the application. */
+    public boolean isLoadedFromClasspath() {
+        return loadedFromClasspath;
     }
 }

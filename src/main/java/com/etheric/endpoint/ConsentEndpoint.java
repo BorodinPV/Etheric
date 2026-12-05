@@ -1,6 +1,7 @@
 package com.etheric.endpoint;
 
 import com.etheric.entity.Client;
+import com.etheric.entity.User;
 import com.etheric.logging.SecurityAuditLogger;
 import com.etheric.exception.OAuthError;
 import com.etheric.exception.OAuthException;
@@ -8,9 +9,11 @@ import com.etheric.model.AuthorizationRequestState;
 import com.etheric.model.ClientOAuthPolicy;
 import com.etheric.model.SessionData;
 import com.etheric.repository.ClientRepository;
+import com.etheric.repository.UserRepository;
 import com.etheric.service.AuthorizationCodeService;
 import com.etheric.service.CacheService;
 import com.etheric.service.ConsentService;
+import com.etheric.service.ScopePresentation;
 import com.etheric.service.TokenPolicyService;
 import com.etheric.service.UserClientMembershipService;
 import com.etheric.util.OAuthRedirectBuilder;
@@ -44,6 +47,8 @@ public class ConsentEndpoint {
     private final TokenPolicyService tokenPolicyService;
     private final UserClientMembershipService membershipService;
     private final SecurityAuditLogger securityAuditLogger;
+    private final UserRepository userRepository;
+    private final ScopePresentation scopePresentation;
 
     public ConsentEndpoint(@Location("consent") Template consent, OAuthFlowSupport flow) {
         this.consent = consent;
@@ -55,6 +60,8 @@ public class ConsentEndpoint {
         this.tokenPolicyService = flow.tokenPolicy();
         this.membershipService = flow.membership();
         this.securityAuditLogger = flow.audit();
+        this.userRepository = flow.users();
+        this.scopePresentation = flow.scopes();
     }
 
     @GET
@@ -114,10 +121,18 @@ public class ConsentEndpoint {
                         if (!Boolean.TRUE.equals(member)) {
                             return accessDenied(requestState, state);
                         }
-                        String csrfToken = UUID.randomUUID().toString();
-                        session.setCsrfToken(csrfToken);
-                        return cacheService.saveSession(sessionId, session, policy.getSessionLifetimeSeconds())
-                                .replaceWith(renderConsent(clientOpt.get(), requestState, state, csrfToken));
+                        // canAuthenticate() has just confirmed the user exists and is enabled.
+                        return userRepository.findUserById(UUID.fromString(session.getUserId()))
+                                .flatMap(user -> {
+                                    if (user.isEmpty()) {
+                                        return accessDenied(requestState, state);
+                                    }
+                                    String csrfToken = UUID.randomUUID().toString();
+                                    session.setCsrfToken(csrfToken);
+                                    return cacheService.saveSession(sessionId, session, policy.getSessionLifetimeSeconds())
+                                            .replaceWith(renderConsent(clientOpt.get(), requestState, state, csrfToken,
+                                                    user.get()));
+                                });
                     });
         });
     }
@@ -179,10 +194,12 @@ public class ConsentEndpoint {
     }
 
     private Response renderConsent(Client client, AuthorizationRequestState requestState,
-                                   String state, String csrfToken) {
+                                   String state, String csrfToken, User user) {
         TemplateInstance template = consent.instance();
         template.data("client", client);
-        template.data("scopes", requestState.getScope());
+        template.data("permissions", scopePresentation.describe(requestState.getScope()));
+        template.data("accountName", user.username);
+        template.data("accountEmail", user.email);
         template.data(STATE_PARAM, state);
         template.data("csrfToken", csrfToken);
         return Response.ok(template.render()).type(MediaType.TEXT_HTML).build();

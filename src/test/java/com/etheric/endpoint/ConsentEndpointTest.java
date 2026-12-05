@@ -7,6 +7,7 @@ import com.etheric.service.CacheService;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.Cookie;
 import io.restassured.http.ContentType;
+import io.restassured.response.ValidatableResponse;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
@@ -96,8 +97,9 @@ class ConsentEndpointTest {
     void getConsent_validSessionAndState_rendersConsentPage() {
         String sessionId = createSession();
         String state = createState();
+        String userEmail = await(() -> userRepository.findByUsername("user")).orElseThrow().email;
 
-        given()
+        ValidatableResponse page = given()
             .queryParam("state", state)
             .cookie(sessionCookie(sessionId))
             .redirects().follow(false)
@@ -108,7 +110,40 @@ class ConsentEndpointTest {
             .body(containsString("Etheric Dev Application"))
             .body(containsString("openid"))
             .body(containsString("profile"))
+            // Plain-language names of the requested scopes and the account the user is signed in with.
+            .body(containsString("Подтверждение входа"))
+            .body(containsString("Имя пользователя"))
+            .body(not(containsString("Электронная почта")))
+            .body(containsString("Вы вошли как"))
+            .body(containsString("<strong>user</strong>"))
             .body(containsString("csrf_token"));
+        if (userEmail != null) {
+            page.body(containsString(userEmail));
+        }
+        // The decision buttons must not be clickable through an overlay in a framed page.
+        page.header("X-Frame-Options", "DENY")
+            .header("Content-Security-Policy", containsString("frame-ancestors 'none'"))
+            .header("Cache-Control", "no-store");
+    }
+
+    @Test
+    void getConsent_unknownScope_shownByRawName() {
+        String sessionId = createSession();
+        String state = UUID.randomUUID().toString();
+        awaitVoid(cacheService.saveAuthorizationRequestState(state, new AuthorizationRequestState(
+                TEST_CLIENT_ID, REDIRECT_URI, List.of("openid", "documents:read"), state, testUserId(), null, null, null
+        ), 600));
+
+        given()
+            .queryParam("state", state)
+            .cookie(sessionCookie(sessionId))
+            .redirects().follow(false)
+        .when()
+            .get("/consent")
+        .then()
+            .statusCode(200)
+            .body(containsString("documents:read"))
+            .body(not(containsString("Имя пользователя")));
     }
 
     @Test

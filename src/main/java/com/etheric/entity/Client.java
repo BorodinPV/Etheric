@@ -22,13 +22,14 @@ public class Client extends PanacheEntityBase {
     @Column(name = "id")
     public UUID id;
 
-    @Column(name = "client_id", nullable = false, unique = true)
+    // String columns are TEXT in the Flyway schema (see AuthorizationCodeEntity).
+    @Column(name = "client_id", nullable = false, unique = true, columnDefinition = "text")
     public String clientId;
 
-    @Column(name = "client_secret_hash", nullable = false)
+    @Column(name = "client_secret_hash", nullable = false, columnDefinition = "text")
     public String clientSecretHash;
 
-    @Column(name = "client_name", nullable = false)
+    @Column(name = "client_name", nullable = false, columnDefinition = "text")
     public String clientName;
 
     @Convert(converter = StringListJsonConverter.class)
@@ -46,13 +47,13 @@ public class Client extends PanacheEntityBase {
     @Column(name = "enabled", nullable = false)
     public boolean enabled;
 
-    @Column(name = "token_endpoint_auth_method", nullable = false)
+    @Column(name = "token_endpoint_auth_method", nullable = false, columnDefinition = "text")
     public String tokenEndpointAuthMethod;
 
     @Column(name = "created_at", nullable = false)
     public OffsetDateTime createdAt;
 
-    @Column(name = "client_description")
+    @Column(name = "client_description", columnDefinition = "text")
     public String clientDescription;
 
     @Column(name = "access_token_lifetime_seconds", nullable = false)
@@ -64,7 +65,7 @@ public class Client extends PanacheEntityBase {
     @Column(name = "session_lifetime_seconds", nullable = false)
     public int sessionLifetimeSeconds;
 
-    @Column(name = "session_cookie_name", nullable = false)
+    @Column(name = "session_cookie_name", nullable = false, columnDefinition = "text")
     public String sessionCookieName;
 
     @Column(name = "session_cookie_secure", nullable = false)

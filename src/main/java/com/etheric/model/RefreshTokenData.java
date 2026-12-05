@@ -21,4 +21,12 @@ public class RefreshTokenData {
     private String clientId;
 
     private List<String> scopes;
+
+    /** Issue time in epoch milliseconds; compared against per-user token revocation. */
+    @JsonProperty("issued_at")
+    private long issuedAt;
+
+    public RefreshTokenData(String userId, String clientId, List<String> scopes) {
+        this(userId, clientId, scopes, System.currentTimeMillis());
+    }
 }

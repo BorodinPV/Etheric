@@ -54,6 +54,11 @@ public class DevSeedService {
     private static final String DEV_CLIENT_NAME = "Etheric Dev Application";
     private static final String CONFIDENTIAL_CLIENT_NAME = "Etheric Confidential Demo";
     private static final String VELES_FRONTEND_CLIENT_NAME = "Veles Web";
+    // Descriptions are shown to end users on the consent screen, so they must be plain words.
+    private static final String DEV_CLIENT_DESCRIPTION = "Учебное приложение — демонстрирует вход через Etheric.";
+    private static final String CONFIDENTIAL_CLIENT_DESCRIPTION =
+            "Учебное приложение — демонстрирует вход через Etheric для сайтов со своим сервером.";
+    private static final String VELES_FRONTEND_CLIENT_DESCRIPTION = "Веб-версия мессенджера Veles.";
 
     private static final UUID DEV_CLIENT_UUID = UUID.fromString("a0000000-0000-0000-0000-000000000001");
     private static final UUID CONFIDENTIAL_CLIENT_UUID = UUID.fromString("a0000000-0000-0000-0000-000000000002");
@@ -188,6 +193,10 @@ public class DevSeedService {
                 client.clientName = DEV_CLIENT_NAME;
                 changed = true;
             }
+            if (!DEV_CLIENT_DESCRIPTION.equals(client.clientDescription)) {
+                client.clientDescription = DEV_CLIENT_DESCRIPTION;
+                changed = true;
+            }
             if (!passwordService.verifyPassword(DEV_CLIENT_SECRET, client.clientSecretHash)) {
                 LOG.info("Resetting dev client secret to default (test-client/secret)");
                 client.clientSecretHash = passwordService.hashPassword(DEV_CLIENT_SECRET);
@@ -237,6 +246,10 @@ public class DevSeedService {
                 client.clientName = CONFIDENTIAL_CLIENT_NAME;
                 changed = true;
             }
+            if (!CONFIDENTIAL_CLIENT_DESCRIPTION.equals(client.clientDescription)) {
+                client.clientDescription = CONFIDENTIAL_CLIENT_DESCRIPTION;
+                changed = true;
+            }
             if (!passwordService.verifyPassword(CONFIDENTIAL_CLIENT_SECRET, client.clientSecretHash)) {
                 LOG.info("Resetting confidential demo client secret to default");
                 client.clientSecretHash = passwordService.hashPassword(CONFIDENTIAL_CLIENT_SECRET);
@@ -281,6 +294,10 @@ public class DevSeedService {
             }
             if (!VELES_FRONTEND_CLIENT_NAME.equals(client.clientName)) {
                 client.clientName = VELES_FRONTEND_CLIENT_NAME;
+                changed = true;
+            }
+            if (!VELES_FRONTEND_CLIENT_DESCRIPTION.equals(client.clientDescription)) {
+                client.clientDescription = VELES_FRONTEND_CLIENT_DESCRIPTION;
                 changed = true;
             }
             boolean expectedSecure = !"dev".equals(quarkusProfile);
@@ -380,7 +397,7 @@ public class DevSeedService {
                 List.of("authorization_code", "refresh_token"),
                 true,
                 OffsetDateTime.now(ZoneOffset.UTC),
-                "Dev OAuth client (SPA demo: public PKCE, require_membership=false)",
+                DEV_CLIENT_DESCRIPTION,
                 new ClientOAuthSettings(
                         (int) defaults.getAccessTokenLifetimeSeconds(),
                         (int) defaults.getRefreshTokenLifetimeSeconds(),
@@ -406,7 +423,7 @@ public class DevSeedService {
                 List.of("authorization_code", "refresh_token"),
                 true,
                 OffsetDateTime.now(ZoneOffset.UTC),
-                "Confidential demo client — client_secret stays on the Node BFF",
+                CONFIDENTIAL_CLIENT_DESCRIPTION,
                 new ClientOAuthSettings(
                         (int) defaults.getAccessTokenLifetimeSeconds(),
                         (int) defaults.getRefreshTokenLifetimeSeconds(),
@@ -431,7 +448,7 @@ public class DevSeedService {
                 List.of("authorization_code", "refresh_token"),
                 true,
                 OffsetDateTime.now(ZoneOffset.UTC),
-                "Veles web SPA: public PKCE, require_membership=false",
+                VELES_FRONTEND_CLIENT_DESCRIPTION,
                 new ClientOAuthSettings(
                         (int) defaults.getAccessTokenLifetimeSeconds(),
                         (int) defaults.getRefreshTokenLifetimeSeconds(),

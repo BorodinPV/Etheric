@@ -10,7 +10,8 @@ public class RateLimitTestProfile implements QuarkusTestProfile {
     public Map<String, String> getConfigOverrides() {
         return Map.of(
                 "etheric.rate-limit.enabled", "true",
-                "etheric.rate-limit.window-seconds", "60",
+                // Two-second windows: each test starts on a fresh window, so runs never share a bucket.
+                "etheric.rate-limit.window-seconds", "2",
                 "etheric.rate-limit.authorize-max", "2",
                 "etheric.rate-limit.login-max", "1000",
                 "etheric.rate-limit.token-max", "1000",

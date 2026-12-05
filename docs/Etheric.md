@@ -46,11 +46,12 @@
 - **Локальный кэш Caffeine** перед PostgreSQL для `ClientRepository.findByClientId`
 - **Native/AOT профиль** — `mvn package -Dnative` (требует GraalVM)
 - Хранение: PostgreSQL (клиенты, пользователи, auth codes backup) + Redis (сессии, коды, токены, request state)
-- PKCE (S256 и plain) на `/authorize` и `/token`
+- PKCE (только S256; `plain` отклоняется) на `/authorize` и `/token`
 - Admin API: регистрация и просмотр клиентов (`/admin/clients`)
 - JWT access/refresh-токены, JWKS (`/.well-known/jwks.json`), алгоритм из `etheric.jwt.algorithm`
 - Health checks: `/health/live`, `/health/ready` (PostgreSQL, Redis)
 - CSRF на login/consent, валидация `redirect_uri`, ротация refresh-токенов
+- **Security headers** (`SecurityHeadersFilter`) на каждом ответе: `Cache-Control: no-store`, `Content-Security-Policy` без `unsafe-inline` (поэтому стили и скрипты страниц — только статические файлы, обработчики — в `admin-console.js`), запрет iframe, HSTS по HTTPS
 - Dev seed, Flyway-миграции, graceful shutdown (`quarkus.shutdown.timeout`)
 - **SPA demo** — `examples/spa-demo` (React/Vite, PKCE public client, introspection/revoke via dev proxy, logout с revoke)
 - **Confidential demo** — `examples/confidential-demo` (Node BFF, `client_secret` только на сервере, HttpOnly-сессия)
@@ -62,6 +63,13 @@
 - **Admin Console** — `/admin/console` (Keycloak-style UI: Clients/Users, username/password + роль `admin`, cookie `ADMIN_SESSION`)
 - **Integration Guide** — [`docs/IntegrationGuide.md`](IntegrationGuide.md) для разработчиков клиентских приложений
 - **Quarkus REST** — `quarkus-rest` / `quarkus-rest-jackson` (миграция с RESTEasy Reactive)
+- **Ключи подписи вне репозитория** — в prod пара ключей задаётся `ETHERIC_JWT_PRIVATE_KEY_LOCATION` / `ETHERIC_JWT_PUBLIC_KEY_LOCATION`; throwaway-пара разрешена только в dev и test, ключ из classpath в prod блокирует старт
+- **Ошибки `/authorize` без open redirect** — редирект на `redirect_uri` происходит только после проверки клиента и URI; иначе страница ошибки Etheric (RFC 6749 §4.1.2.1)
+- **`scope` по RFC 6749 §3.3** — список через пробел в одном параметре, повторение параметра тоже принимается
+- **Introspection по Redis** — токен активен, только пока есть в Redis и не отозван; одной подписи JWT недостаточно
+- **Отзыв доступа** — отключение пользователя и смена пароля завершают сессии и отзывают токены; `enabled` и membership перепроверяются на `/authorize`, `/consent` и `/token`
+- **Одноразовый auth code** — код атомарно погашается при первом обмене
+- **Rate limit по IP соединения** — `X-Forwarded-For` не читается напрямую; за прокси включается `quarkus.http.proxy.proxy-address-forwarding`
 
 ### Отложено (DEFERRED)
 
@@ -272,11 +280,11 @@
 
 **Экран согласия (`/consent`):**
 - Отображается после успешной аутентификации, но до выдачи кода.
-- Показывает пользователю информацию о клиенте (название, описание, логотип), список запрашиваемых разрешений (`scopes`) с кратким описанием каждого, а также возможность просмотреть параметры запроса.
-- Содержит кнопки «Разрешить» и «Отказать».
+- Показывает приложение (`client_name`, под ним — `client_description`), аккаунт, под которым выполнен вход, и список запрашиваемых `scope`. Стандартные `openid`, `profile`, `email` — с понятным названием и пояснением (`ScopePresentation`), любой другой scope — под исходным именем.
+- Содержит кнопки «Отклонить» и «Разрешить доступ».
 - **Обязательно** содержит скрытый CSRF-токен для защиты формы подтверждения.
 - При нажатии «Разрешить» сервер генерирует код и перенаправляет на `redirect_uri` клиента с `code` и `state`.
-- При нажатии «Отказать» сервер перенаправляет на `redirect_uri` с параметром `error=access_denied`.
+- При нажатии «Отклонить» сервер перенаправляет на `redirect_uri` с параметром `error=access_denied`.
 
 **Страница ошибки (опционально, `/error`):**
 - Отображается в случае внутренних ошибок, которые не могут быть обработаны через редирект (например, проблемы с БД). Показывает дружественное сообщение и предлагает повторить попытку или обратиться в поддержку.
@@ -304,7 +312,7 @@
    - POST: Принимает `username`, `password`, `state` (опционально) и CSRF-токен. Проверяет CSRF-токен. Проверяет учётные данные пользователя через `UserRepository`. Если валидны, создаёт сессию (сохраняет в Redis с TTL) и устанавливает cookie. Если был передан `state`, обновляет запись `auth:request:{state}`, добавляя `user_id`. Затем перенаправляет на `/consent` (если согласие ещё не получено) или на `/authorize` с параметрами (если согласие уже получено ранее). В случае ошибки аутентификации снова рендерит страницу входа с сообщением об ошибке.
 
 - **Страница согласия** (`GET /consent`, `POST /consent`):
-   - GET: Проверяет наличие сессии и параметров `state` (или извлекает данные из Redis по `state`). Получает данные клиента и запрашиваемые `scope`. Рендерит HTML-страницу с информацией о клиенте, списком `scope` и кнопками. Генерирует CSRF-токен для защиты формы.
+   - GET: Проверяет наличие сессии и параметров `state` (или извлекает данные из Redis по `state`). Получает данные клиента и запрашиваемые `scope`. Рендерит HTML-страницу с информацией о клиенте, аккаунтом пользователя, списком `scope` и кнопками. Генерирует CSRF-токен для защиты формы.
    - POST: Принимает решение пользователя (`approve` или `deny`) и CSRF-токен. Проверяет CSRF-токен. Если `approve`, генерирует код, сохраняет его в Redis (с привязкой к `user_id` и `redirect_uri`), удаляет запись `auth:request:{state}`, и перенаправляет на `redirect_uri` с `code` и `state`. Если `deny`, перенаправляет на `redirect_uri` с `error=access_denied`.
 
 - **Token Endpoint** (`POST /token`):

@@ -25,10 +25,13 @@ public class AdminUserService {
 
     private final UserRepository userRepository;
     private final PasswordService passwordService;
+    private final CacheService cacheService;
 
-    public AdminUserService(UserRepository userRepository, PasswordService passwordService) {
+    public AdminUserService(UserRepository userRepository, PasswordService passwordService,
+                            CacheService cacheService) {
         this.userRepository = userRepository;
         this.passwordService = passwordService;
+        this.cacheService = cacheService;
     }
 
     public Uni<AdminServiceResult<UserResponse>> create(UserCreateRequest request) {
@@ -96,7 +99,10 @@ public class AdminUserService {
             if (applyError != null) {
                 return Uni.createFrom().item(applyError);
             }
-            return userRepository.updateUser(user)
+            // Disabling an account ends its sessions and tokens before the change is written.
+            Uni<Void> revoke = Boolean.FALSE.equals(request.getEnabled())
+                    ? revokeAccess(user.id) : Uni.createFrom().voidItem();
+            return revoke.flatMap(ignored -> userRepository.updateUser(user))
                     .flatMap(ignored -> userRepository.findUserById(userId))
                     .map(updated -> AdminServiceResult.ok(toResponse(updated.orElseThrow())));
         });
@@ -117,9 +123,21 @@ public class AdminUserService {
             }
             User user = opt.get();
             user.passwordHash = passwordService.hashPassword(request.getNewPassword());
-            return userRepository.updateUser(user)
+            // A password reset means "sign out everywhere": tokens obtained with the old password
+            // must stop working, so the revocation happens before the new password is stored.
+            return revokeAccess(user.id)
+                    .flatMap(ignored -> userRepository.updateUser(user))
                     .replaceWith(AdminServiceResult.<Void>ok(null));
         });
+    }
+
+    /**
+     * Ends all browser sessions of the user and revokes every token issued so far. A Redis failure
+     * propagates to the caller: the admin must learn that the sign-out did not happen.
+     */
+    private Uni<Void> revokeAccess(UUID userId) {
+        return cacheService.deleteAllUserSessions(userId.toString())
+                .flatMap(ignored -> cacheService.revokeUserTokens(userId.toString()));
     }
 
     public static UserResponse toResponse(User user) {

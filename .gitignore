@@ -7,3 +7,7 @@ node_modules/
 *.ear
 .idea/
 *.iml
+
+# RSA key pair for JWT signing — never commit; generate locally (see README "Ключи подписи").
+# Covers ./keys/ and any nested keys/ directory.
+**/keys/*.pem

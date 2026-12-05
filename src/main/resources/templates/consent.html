@@ -3,52 +3,59 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Согласие — Etheric OAuth</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
-        .card { background: #fff; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); padding: 40px; width: 100%; max-width: 480px; }
-        h1 { font-size: 22px; margin-bottom: 8px; color: #222; }
-        p.subtitle { color: #555; margin-bottom: 24px; font-size: 14px; }
-        .client-info { background: #f8f9fa; border-radius: 6px; padding: 16px; margin-bottom: 20px; }
-        .client-info strong { color: #222; font-size: 16px; }
-        .client-info p { color: #555; font-size: 13px; margin-top: 4px; }
-        .scopes { margin-bottom: 24px; }
-        .scopes h3 { font-size: 14px; color: #222; margin-bottom: 10px; }
-        .scope-item { display: flex; align-items: center; padding: 8px 12px; background: #f0f7ff; border-radius: 6px; margin-bottom: 6px; font-size: 14px; color: #222; }
-        .scope-item::before { content: "✓"; color: #1e6bb8; font-weight: bold; margin-right: 10px; }
-        .buttons { display: flex; gap: 12px; }
-        .buttons button { flex: 1; padding: 10px; border: none; border-radius: 6px; font-size: 16px; font-weight: 500; cursor: pointer; transition: background 0.2s; }
-        .btn-approve { background: #1e6bb8; color: #fff; }
-        .btn-approve:hover { background: #185a9c; }
-        .btn-deny { background: #e9ecef; color: #444; }
-        .btn-deny:hover { background: #dee2e6; }
-    </style>
+    <title>Доступ для «{client.clientName}» — Etheric</title>
+    <link rel="stylesheet" href="/css/consent.css">
 </head>
 <body>
-    <div class="card">
-        <h1>Запрос доступа</h1>
-        <p class="subtitle">Приложение запрашивает доступ к вашей учётной записи</p>
-        <div class="client-info">
-            <strong>{client.clientName}</strong>
-            {#if client.clientDescription}
-                <p>{client.clientDescription}</p>
-            {/if}
+    <main class="card">
+        <div class="brand">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6l7-3z"/></svg>
+            Etheric
         </div>
-        <div class="scopes">
-            <h3>Запрашиваемые права:</h3>
-            {#for scope in scopes}
-                <div class="scope-item">{scope}</div>
-            {/for}
+        <h1><span class="app-name">«{client.clientName}»</span> запрашивает доступ к вашему аккаунту</h1>
+        {#if client.clientDescription}
+            <p class="app-note">{client.clientDescription}</p>
+        {/if}
+        <div class="account">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.3 3.1-6 7-6s7 2.7 7 6"/></svg>
+            <p>Вы вошли как <strong>{accountName}</strong>{#if accountEmail}<span class="account-email">{accountEmail}</span>{/if}</p>
         </div>
+        <h2>Приложение получит</h2>
+        {#if permissions}
+            <ul class="permissions">
+                {#for permission in permissions}
+                    <li>
+                        {#if permission.icon == 'signin'}
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="10" cy="8" r="3.5"/><path d="M4 20c0-3.3 2.7-6 6-6 1.2 0 2.3.3 3.2 1"/><path d="M14.5 18.5l2 2 3.5-3.5"/></svg>
+                        {#else if permission.icon == 'mail'}
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4.5 7.5l7.5 5.5 7.5-5.5"/></svg>
+                        {#else if permission.icon == 'key'}
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="15.5" r="4"/><path d="M11 12.5l8-8"/><path d="M16 7.5l2.5 2.5"/></svg>
+                        {#else}
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.3 3.1-6 7-6s7 2.7 7 6"/></svg>
+                        {/if}
+                        <div>
+                            <div class="scope-head">
+                                <strong>{permission.title}</strong>
+                                {#if permission.title != permission.name}<code>{permission.name}</code>{/if}
+                            </div>
+                            <p>{permission.explanation}</p>
+                        </div>
+                    </li>
+                {/for}
+            </ul>
+        {#else}
+            <p class="app-note">Только подтверждение, что вы вошли. Другие данные приложение не запрашивает.</p>
+        {/if}
+        <p class="note">Пароль приложение не получит. Разрешение запоминается: в следующий раз вход произойдёт без этого экрана. Не разрешайте доступ, если вы не начинали вход сами.</p>
         <form method="post" action="/consent">
             <input type="hidden" name="state" value="{state}">
             <input type="hidden" name="csrf_token" value="{csrfToken}">
             <div class="buttons">
                 <button type="submit" name="action" value="deny" class="btn-deny">Отклонить</button>
-                <button type="submit" name="action" value="approve" class="btn-approve">Разрешить</button>
+                <button type="submit" name="action" value="approve" class="btn-approve">Разрешить доступ</button>
             </div>
         </form>
-    </div>
+    </main>
 </body>
 </html>
