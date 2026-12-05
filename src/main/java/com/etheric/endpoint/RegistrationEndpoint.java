@@ -96,7 +96,8 @@ public class RegistrationEndpoint {
         if (isInvalidCsrf(session, form.csrfToken())) {
             return forbiddenCsrf();
         }
-        return registrationService.register(form.username(), form.password(), form.email())
+        return registrationService.register(form.username(), form.password(), form.email(),
+                        form.state(), form.clientId())
                 .flatMap(result -> finishRegistration(form, sessionId, session, policy, result));
     }
 

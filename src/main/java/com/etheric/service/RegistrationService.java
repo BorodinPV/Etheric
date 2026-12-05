@@ -7,27 +7,44 @@ import jakarta.enterprise.context.ApplicationScoped;
 import lombok.RequiredArgsConstructor;
 
 import java.util.List;
+import java.util.UUID;
 
 @ApplicationScoped
 @RequiredArgsConstructor
 public class RegistrationService {
 
     private final AdminUserService adminUserService;
+    private final UserClientMembershipService membershipService;
     private final ClientRepository clientRepository;
+    private final CacheService cacheService;
 
     /**
-     * Creates the account with the default {@code user} role and no client memberships:
-     * membership is granted by an administrator only. A self-registered user can sign in to
-     * clients with {@code require_membership=false}; for the others an admin must assign them.
+     * Creates the account with the default {@code user} role. Registration started from a client
+     * (the {@code state} of a pending authorization request, or {@code clientId}) also makes the
+     * new user a member of that client: "Create account" in an application leads to a working
+     * sign-in even when the application requires membership. Without a client nothing is assigned.
+     * <p>
+     * {@code clientId} is chosen by the caller, so while registration is open anyone who can
+     * register can join any client this way. {@code require_membership} restricts access only when
+     * registration is closed ({@code etheric.registration.enabled=false}) or for users who
+     * registered through no client; an administrator assigns members in that case.
      */
-    public Uni<RegistrationResult> register(String username, String password, String email) {
+    public Uni<RegistrationResult> register(String username, String password, String email,
+                                            String state, String clientIdParam) {
         UserCreateRequest request = new UserCreateRequest(
                 username, password, blankToNull(email), List.of("user"), true);
-        return adminUserService.create(request).map(result -> {
+        return adminUserService.create(request).flatMap(result -> {
             if (!result.isSuccess()) {
-                return RegistrationResult.failure(translateCreateError(result));
+                return Uni.createFrom().item(RegistrationResult.failure(translateCreateError(result)));
             }
-            return RegistrationResult.success(result.value().getId().toString());
+            UUID userId = result.value().getId();
+            return resolveClientId(state, clientIdParam).flatMap(clientId -> {
+                if (clientId == null) {
+                    return Uni.createFrom().item(RegistrationResult.success(userId.toString()));
+                }
+                return membershipService.ensureMembership(userId, clientId)
+                        .replaceWith(RegistrationResult.success(userId.toString()));
+            });
         });
     }
 
@@ -36,6 +53,23 @@ public class RegistrationService {
             return Uni.createFrom().item(false);
         }
         return clientRepository.isRedirectUriValid(clientId.trim(), returnUri.trim());
+    }
+
+    private Uni<String> resolveClientId(String state, String clientIdParam) {
+        if (state != null && !state.isBlank()) {
+            return cacheService.getAuthorizationRequestState(state)
+                    .map(requestState -> requestState == null ? null : requestState.getClientId())
+                    .flatMap(this::validateClientExists);
+        }
+        return validateClientExists(blankToNull(clientIdParam));
+    }
+
+    private Uni<String> validateClientExists(String clientId) {
+        if (clientId == null) {
+            return Uni.createFrom().nullItem();
+        }
+        return clientRepository.findByClientId(clientId).map(opt ->
+                opt.filter(client -> client.enabled).map(client -> client.clientId).orElse(null));
     }
 
     private static String translateCreateError(AdminServiceResult<?> result) {

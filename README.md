@@ -41,7 +41,7 @@ OAuth 2.0 / OIDC **Authorization Server** на Quarkus 3.40 LTS: Authorization C
 
 > По умолчанию пользователь должен быть **привязан к клиенту** (membership), иначе authorize/login вернёт `access_denied`. У клиента можно выключить `require_membership` — тогда войдёт любой enabled-пользователь. Dev seed привязывает `user` и `admin` к `test-client` и `confidential-demo`. `veles-frontend` — public PKCE без membership (как SPA-демо).
 >
-> Membership выдаёт только администратор (Admin Console или Admin API). Самостоятельная регистрация (`/register`) его **не создаёт**: новый пользователь сразу входит только в клиенты с `require_membership=false`, для остальных его нужно назначить.
+> Membership выдаёт администратор (Admin Console или Admin API) **или** регистрация, начатая из клиента: если пользователь создал аккаунт через «Create account» приложения, он привязывается к клиенту этого приложения. Регистрация без клиента (просто `/register`) привязки не создаёт — такого пользователя назначает администратор. Пока регистрация открыта, `require_membership` не закрывает клиент от новых пользователей: для этого отключите регистрацию (`ETHERIC_REGISTRATION_ENABLED=false`).
 
 ---
 

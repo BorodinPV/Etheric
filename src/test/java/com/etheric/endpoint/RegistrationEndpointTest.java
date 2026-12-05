@@ -77,7 +77,7 @@ class RegistrationEndpointTest {
     }
 
     @Test
-    void postRegister_validData_createsUserWithoutMembershipAndRedirectsToLogin() {
+    void postRegister_validData_assignsMembershipAndRedirectsToLogin() {
         String username = "reg-user-" + UUID.randomUUID().toString().substring(0, 8);
         RegisterChallenge challenge = openRegister(null, "test-client", null);
 
@@ -97,10 +97,89 @@ class RegistrationEndpointTest {
 
         var user = await(() -> userRepository.findByUsername(username));
         assertTrue(user.isPresent());
-        // Membership is granted by an administrator only; self-registration must not hand out access
-        // to clients that require it. client_id in the form is caller-supplied and proves nothing.
-        assertFalse(await(() -> membershipService.isMember(user.get().id.toString(), "test-client")));
+        // The account was created from test-client, so the user becomes its member; no other client.
+        assertTrue(await(() -> membershipService.isMember(user.get().id.toString(), "test-client")));
         assertFalse(await(() -> membershipService.isMember(user.get().id.toString(), "confidential-demo")));
+    }
+
+    @Test
+    void postRegister_withoutClient_createsUserWithoutMembership() {
+        String username = "reg-noclient-" + UUID.randomUUID().toString().substring(0, 8);
+        RegisterChallenge challenge = openRegister(null, null, null);
+
+        given()
+            .contentType(ContentType.URLENC)
+            .cookie("SESSIONID", challenge.sessionId())
+            .formParam("username", username)
+            .formParam("password", "password123")
+            .formParam("csrf_token", challenge.csrfToken())
+            .redirects().follow(false)
+        .when()
+            .post("/register")
+        .then()
+            .statusCode(303)
+            .header("Location", containsString("/login?registered=1"));
+
+        var user = await(() -> userRepository.findByUsername(username));
+        assertTrue(user.isPresent());
+        assertFalse(await(() -> membershipService.isMember(user.get().id.toString(), "confidential-demo")));
+        assertFalse(await(() -> membershipService.isMember(user.get().id.toString(), "test-client")));
+    }
+
+    @Test
+    void userCreatedFromConfidentialDemo_canThenSignInToIt() {
+        // confidential-demo requires membership. "Create account" in the demo opens /register with
+        // the client's id and return uri, after which the demo signs the fresh user in.
+        String username = "reg-bff-" + UUID.randomUUID().toString().substring(0, 8);
+        RegisterChallenge register = openRegister(null, "confidential-demo", "http://localhost:5174/");
+
+        given()
+            .contentType(ContentType.URLENC)
+            .cookie("SESSIONID", register.sessionId())
+            .formParam("username", username)
+            .formParam("password", "password123")
+            .formParam("client_id", "confidential-demo")
+            .formParam("return_uri", "http://localhost:5174/")
+            .formParam("csrf_token", register.csrfToken())
+            .redirects().follow(false)
+        .when()
+            .post("/register")
+        .then()
+            .statusCode(303)
+            .header("Location", containsString("http://localhost:5174/?registered=1"));
+
+        String state = "reg-bff-" + UUID.randomUUID();
+        given()
+            .queryParam("response_type", "code")
+            .queryParam("client_id", "confidential-demo")
+            .queryParam("redirect_uri", "http://localhost:5174/callback")
+            .queryParam("scope", "openid profile email")
+            .queryParam("state", state)
+            .queryParam("code_challenge", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+            .queryParam("code_challenge_method", "S256")
+            .redirects().follow(false)
+        .when()
+            .get("/authorize")
+        .then()
+            .statusCode(303)
+            .header("Location", containsString("/login?state=" + state));
+
+        RegisterChallenge login = openLogin(state);
+
+        given()
+            .contentType(ContentType.URLENC)
+            .cookie("SESSIONID", login.sessionId())
+            .formParam("username", username)
+            .formParam("password", "password123")
+            .formParam("state", state)
+            .formParam("csrf_token", login.csrfToken())
+            .redirects().follow(false)
+        .when()
+            .post("/login")
+        .then()
+            // The consent screen, not error=access_denied on the client's redirect uri.
+            .statusCode(303)
+            .header("Location", containsString("/consent?state=" + state));
     }
 
     @Test
@@ -153,9 +232,7 @@ class RegistrationEndpointTest {
 
         var user = await(() -> userRepository.findByUsername(username));
         assertTrue(user.isPresent());
-        // test-client has require_membership=false, so the fresh user reaches the consent screen
-        // without any membership.
-        assertFalse(await(() -> membershipService.isMember(user.get().id.toString(), "test-client")));
+        assertTrue(await(() -> membershipService.isMember(user.get().id.toString(), "test-client")));
     }
 
     @Test
@@ -244,6 +321,22 @@ class RegistrationEndpointTest {
         String sessionId = response.getCookie("SESSIONID");
         assertNotNull(sessionId, "SESSIONID cookie missing on GET /register");
         return new RegisterChallenge(sessionId, csrfToken);
+    }
+
+    private RegisterChallenge openLogin(String state) {
+        Response response = given()
+            .queryParam("state", state)
+            .redirects().follow(false)
+            .when()
+            .get("/login");
+        response.then().statusCode(200);
+
+        Matcher matcher = CSRF_PATTERN.matcher(response.getBody().asString());
+        assertTrue(matcher.find(), "CSRF token missing in login form");
+
+        String sessionId = response.getCookie("SESSIONID");
+        assertNotNull(sessionId, "SESSIONID cookie missing on GET /login");
+        return new RegisterChallenge(sessionId, matcher.group(1));
     }
 
     private record RegisterChallenge(String sessionId, String csrfToken) {
